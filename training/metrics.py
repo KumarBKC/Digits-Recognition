@@ -1,9 +1,3 @@
-"""Accuracy, confusion matrix, per-class accuracy tracking.
-
-Extended metrics include top-K accuracy, weighted-average scores,
-and Cohen's Kappa coefficient for a comprehensive evaluation.
-"""
-
 from __future__ import annotations
 
 
