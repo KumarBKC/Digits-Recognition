@@ -20,18 +20,7 @@ NUM_CLASSES = 10
 INPUT_HEIGHT = 43
 INPUT_WIDTH = 17
 
-
-# ---------------------------------------------------------------------------
-# Building blocks
-# ---------------------------------------------------------------------------
-
-
 class SEBlock(nn.Module):
-    """Squeeze-and-Excitation channel attention.
-
-    Learns per-channel importance weights via global average pooling
-    followed by a bottleneck FC network, then re-scales feature maps.
-    """
 
     def __init__(self, channels: int, reduction: int = 4):
         super().__init__()
@@ -51,11 +40,6 @@ class SEBlock(nn.Module):
 
 
 class ResidualBlock(nn.Module):
-    """Conv → BN → ReLU → Conv → BN + skip connection.
-
-    Maintains spatial dimensions; helps gradient flow in deeper networks.
-    """
-
     def __init__(self, channels: int):
         super().__init__()
         self.conv1 = nn.Conv2d(channels, channels, 3, padding=1, bias=False)
@@ -71,23 +55,7 @@ class ResidualBlock(nn.Module):
         return F.relu(out)
 
 
-# ---------------------------------------------------------------------------
-# Main model
-# ---------------------------------------------------------------------------
-
-
 class DigitCNN(nn.Module):
-    """Optimized CNN for 17×43 grayscale digit images.
-
-    Architecture improvements over the baseline:
-      - Squeeze-and-Excitation (SE) attention after each conv block
-      - Residual connections for better gradient flow
-      - Global Average Pooling (GAP) replacing heavy FC layers
-      - Bias-free Conv2d layers before BatchNorm
-
-    Input shape: [B, 1, 43, 17] — batch × channels × height × width
-    Output: raw logits of shape [B, 10]
-    """
 
     def __init__(self, dropout_rate: float = 0.4):
         super().__init__()
