@@ -29,7 +29,14 @@ data/
 
 # Generated output files
 training.log
+training.log.*
 evaluation_results/
+training_curves.png
+confusion_matrix.png
+sample_predictions.png
+augmentation_preview.png
+test_history.png
+models/exported/
 
 # IDE
 .idea/
