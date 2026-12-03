@@ -6,6 +6,7 @@ import time
 import random
 import argparse
 
+import cv2
 import numpy as np
 from PIL import Image, ImageEnhance
 from tqdm import tqdm
@@ -18,32 +19,36 @@ def elastic_deform(
     alpha: float = 8.0,
     sigma: float = 3.0,
 ) -> Image.Image:
-    """Apply elastic deformation to a PIL Image.
-
-    Generates smooth random displacement fields and warps the image,
-    simulating natural handwriting variation.
-
-    Args:
-        img: Grayscale PIL Image.
-        alpha: Displacement intensity — higher values produce stronger warps.
-        sigma: Gaussian smoothing kernel for the displacement field.
-
-    Returns:
-        Elastically deformed PIL Image.
-    """
-    from scipy.ndimage import gaussian_filter, map_coordinates
-
+    """Apply elastic deformation to a PIL Image using OpenCV."""
     arr = np.array(img, dtype=np.float32)
     h, w = arr.shape[:2]
 
-    # Random displacement fields smoothed by a Gaussian
-    dx = gaussian_filter(np.random.randn(h, w) * alpha, sigma, mode="constant", cval=0)
-    dy = gaussian_filter(np.random.randn(h, w) * alpha, sigma, mode="constant", cval=0)
+    dx = cv2.GaussianBlur(
+        (np.random.randn(h, w) * alpha).astype(np.float32),
+        (0, 0),
+        sigmaX=sigma,
+        borderType=cv2.BORDER_CONSTANT,
+    )
+    dy = cv2.GaussianBlur(
+        (np.random.randn(h, w) * alpha).astype(np.float32),
+        (0, 0),
+        sigmaX=sigma,
+        borderType=cv2.BORDER_CONSTANT,
+    )
 
-    y_coords, x_coords = np.meshgrid(np.arange(h), np.arange(w), indexing="ij")
-    indices = [np.clip(y_coords + dy, 0, h - 1), np.clip(x_coords + dx, 0, w - 1)]
+    grid_x, grid_y = np.meshgrid(
+        np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32)
+    )
+    map_x = np.clip(grid_x + dx, 0, w - 1)
+    map_y = np.clip(grid_y + dy, 0, h - 1)
 
-    deformed = map_coordinates(arr, indices, order=1, mode="reflect")
+    deformed = cv2.remap(
+        arr,
+        map_x,
+        map_y,
+        interpolation=cv2.INTER_LINEAR,
+        borderMode=cv2.BORDER_REFLECT_101,
+    )
     return Image.fromarray(np.clip(deformed, 0, 255).astype(np.uint8))
 
 
@@ -89,6 +94,7 @@ def augment_dataset(
 
     if seed is not None:
         random.seed(seed)
+        np.random.seed(seed)
 
     # Calculate degree range
     half_rot = rotations_count // 2
@@ -151,7 +157,7 @@ def augment_dataset(
                             rotated = elastic_deform(rotated, alpha=elastic_alpha, sigma=elastic_sigma)
 
                         # Save augmented version
-                        save_name = f"{base_name}_rot{deg}.{output_format.lstrip('.') }"
+                        save_name = f"{base_name}_rot{deg}.{output_format.lstrip('.')}"
                         rotated.save(os.path.join(dst_class_path, save_name))
                         total_augmented_saved += 1
 
