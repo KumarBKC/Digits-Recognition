@@ -51,10 +51,13 @@ python -m ui.main_app
 
 | Shortcut | Action |
 |---|---|
-| `Ctrl+S` / `Enter` | Run prediction |
+| `Enter` | Run prediction (Draw mode) |
+| `Ctrl+S` | Save drawing (Draw mode) |
 | `Ctrl+Z` | Undo last stroke |
 | `Ctrl+O` | Upload image |
-| `Delete` / `Backspace` | Clear input |
+| `Delete` / `Backspace` | Clear canvas |
+| `Space` | Start / Stop webcam (Live mode) |
+| `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | Switch Live / Upload / Draw mode |
 | `Ctrl+Q` | Quit |
 
 ## Training
@@ -85,9 +88,10 @@ Export the trained model for deployment:
 python export_model.py --checkpoint models/checkpoints/best_model.pth
 ```
 
-Supports exporting to:
+Supports exporting and benchmarking:
 - **TorchScript** (`.pt`) — for C++ or mobile deployment
 - **ONNX** (`.onnx`) — for cross-framework interoperability
+- **INT8 Dynamic Quantization** (`.pth`) — smaller linear layers for CPU inference
 
 ## Evaluation Metrics
 
