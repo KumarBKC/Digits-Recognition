@@ -1,9 +1,9 @@
-"""Split data/raw/ into data/dataset/train/ and data/dataset/val/ (80/20)."""
+"""Split source class folders (e.g. data/augmented/) into train/ and val/ splits."""
 
-import os
-import shutil
-import random
 import argparse
+import os
+import random
+import shutil
 import time
 
 SUPPORTED_EXTENSIONS = (".png", ".jpg", ".jpeg", ".bmp", ".tiff")
@@ -14,6 +14,7 @@ def prepare_dataset(
     dataset_dir: str = "./data/dataset",
     train_ratio: float = 0.8,
     seed: int = 42,
+    clean: bool = False,
 ) -> None:
     if not os.path.isdir(raw_dir):
         print(f"Error: source directory '{raw_dir}' does not exist.")
@@ -21,6 +22,12 @@ def prepare_dataset(
     if not 0.0 < train_ratio < 1.0:
         print(f"Error: train_ratio must be between 0 and 1 (got {train_ratio}).")
         return
+
+    if clean:
+        for split_name in ("train", "val"):
+            split_path = os.path.join(dataset_dir, split_name)
+            if os.path.isdir(split_path):
+                shutil.rmtree(split_path)
 
     random.seed(seed)
     total_train = 0
@@ -55,7 +62,7 @@ def prepare_dataset(
             dest_dir = os.path.join(dataset_dir, split_name, class_name)
             os.makedirs(dest_dir, exist_ok=True)
             for img in imgs:
-                shutil.copy(
+                shutil.copy2(
                     os.path.join(class_path, img),
                     os.path.join(dest_dir, img),
                 )
@@ -91,6 +98,10 @@ if __name__ == "__main__":
         "--seed", type=int, default=42,
         help="Random seed for reproducibility (default: 42).",
     )
+    parser.add_argument(
+        "--clean", action="store_true",
+        help="Clear existing train/ and val/ folders in out_dir before splitting.",
+    )
 
     args = parser.parse_args()
     prepare_dataset(
@@ -98,4 +109,5 @@ if __name__ == "__main__":
         dataset_dir=args.out_dir,
         train_ratio=args.train_ratio,
         seed=args.seed,
+        clean=args.clean,
     )
