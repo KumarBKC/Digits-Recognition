@@ -81,34 +81,41 @@ def plot_history(history: Dict[str, List[float]], save_path: str = "training_cur
 
 
 def plot_confusion_matrix(
-    model: torch.nn.Module,
-    val_loader: DataLoader,
-    device: torch.device,
+    model: Optional[torch.nn.Module] = None,
+    val_loader: Optional[DataLoader] = None,
+    device: Optional[torch.device] = None,
     save_path: str = "confusion_matrix.png",
+    cm: Optional[np.ndarray] = None,
 ) -> None:
-    """Compute and plot a normalised 10×10 confusion matrix.
+    """Compute (if not provided) and plot a normalised 10×10 confusion matrix.
 
     Args:
-        model: Trained DigitCNN.
-        val_loader: Validation DataLoader.
-        device: Torch device.
+        model: Trained DigitCNN (required if ``cm`` is None).
+        val_loader: Validation DataLoader (required if ``cm`` is None).
+        device: Torch device (required if ``cm`` is None).
         save_path: Output PNG path.
+        cm: Optional precomputed 10×10 confusion matrix array.
     """
-    from sklearn.metrics import confusion_matrix as sk_cm
+    if cm is None:
+        if model is None or val_loader is None or device is None:
+            raise ValueError("Provide either 'cm' or ('model', 'val_loader', 'device').")
 
-    model.eval()
-    all_preds: List[int] = []
-    all_labels: List[int] = []
+        from sklearn.metrics import confusion_matrix as sk_cm
 
-    with torch.no_grad():
-        for images, labels in val_loader:
-            images = images.to(device, non_blocking=True)
-            logits = model(images)
-            preds = logits.argmax(dim=1).cpu().tolist()
-            all_preds.extend(preds)
-            all_labels.extend(labels.tolist())
+        model.eval()
+        all_preds: List[int] = []
+        all_labels: List[int] = []
 
-    cm = sk_cm(all_labels, all_preds, labels=list(range(10)))
+        with torch.no_grad():
+            for images, labels in val_loader:
+                images = images.to(device, non_blocking=True)
+                logits = model(images)
+                preds = logits.argmax(dim=1).cpu().tolist()
+                all_preds.extend(preds)
+                all_labels.extend(labels.tolist())
+
+        cm = sk_cm(all_labels, all_preds, labels=list(range(10)))
+
     # Normalise row-wise (recall per class)
     cm_norm = cm.astype(float) / cm.sum(axis=1, keepdims=True).clip(min=1)
 
