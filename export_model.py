@@ -29,21 +29,25 @@ from models.cnn_model import DigitCNN, INPUT_HEIGHT, INPUT_WIDTH
 
 def load_model(checkpoint_path: str, device: str = "cpu") -> DigitCNN:
     """Load a trained DigitCNN from a checkpoint file."""
+    if not os.path.isfile(checkpoint_path):
+        raise FileNotFoundError(f"Checkpoint not found: '{checkpoint_path}'")
     model = DigitCNN()
     checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=True)
     model.load_state_dict(checkpoint["model_state_dict"])
     model.eval()
+    val_acc = checkpoint.get("val_acc")
+    val_acc_str = f"{val_acc:.4f}" if val_acc is not None else "N/A"
     print(f"Loaded checkpoint: {checkpoint_path}")
     print(f"  Epoch:        {checkpoint.get('epoch', '?')}")
-    print(f"  Val accuracy: {checkpoint.get('val_acc', float('nan')):.4f}")
+    print(f"  Val accuracy: {val_acc_str}")
     return model
 
 
 def export_quantized(model: DigitCNN, output_path: str) -> None:
-    """Dynamic INT8 quantization for CPU inference."""
+    """Dynamic INT8 quantization of Linear layers for CPU inference."""
     print("\n--- INT8 Dynamic Quantization ---")
-    model_q = torch.quantization.quantize_dynamic(
-        model, {nn.Linear, nn.Conv2d}, dtype=torch.qint8
+    model_q = torch.ao.quantization.quantize_dynamic(
+        model, {nn.Linear}, dtype=torch.qint8
     )
     torch.save(model_q.state_dict(), output_path)
 
