@@ -63,6 +63,12 @@ def parse_args() -> argparse.Namespace:
         default=0.1,
         help="Label smoothing factor for CrossEntropyLoss. (default: 0.1)",
     )
+    parser.add_argument(
+        "--resume",
+        type=str,
+        default=None,
+        help="Optional checkpoint path (e.g. models/checkpoints/last_model.pth) to resume from.",
+    )
     return parser.parse_args()
 
 
@@ -85,7 +91,6 @@ def main() -> None:
     else:
         device = torch.device(args.device)
     logger.info("Using device: %s", device)
-    print(f"Device: {device}")
 
     # 3. Create dataloaders + class weights
     logger.info("Loading dataset from '%s' ...", args.data_root)
@@ -144,7 +149,7 @@ def main() -> None:
         mixup_alpha=args.mixup_alpha,
         step_scheduler_per_batch=True,
     )
-    history = trainer.fit(args.epochs)
+    history = trainer.fit(args.epochs, resume_from=args.resume)
 
     # 9. Plot training curves + confusion matrix
     visualizer.plot_history(history)
