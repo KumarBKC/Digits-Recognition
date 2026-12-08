@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import os
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
 import torch
@@ -98,9 +98,6 @@ class DigitPredictor:
             "val_loss": self._checkpoint_loss,
         }
 
-
-
-
     def preprocess(self, image) -> torch.Tensor:
         """Preprocess any supported input to a model-ready tensor."""
         return self.preprocessor.preprocess_for_inference(image)
@@ -145,6 +142,9 @@ class DigitPredictor:
         Returns:
             List of :class:`PredictionResult`, one per image.
         """
+        if not images:
+            return []
+
         t0 = time.perf_counter()
 
         tensors = [self.preprocess(img) for img in images]  # list of [1,1,43,17]
@@ -154,7 +154,7 @@ class DigitPredictor:
             probs = self.model.predict_proba(batch)  # [N, 10]
 
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
-        per_image_ms = elapsed_ms / max(len(images), 1)
+        per_image_ms = elapsed_ms / len(images)
 
         results: List[PredictionResult] = []
         for i in range(len(images)):
@@ -170,10 +170,13 @@ class DigitPredictor:
             )
         return results
 
-    @staticmethod
-    def is_confident(result: PredictionResult, threshold: float = 0.65) -> bool:
-        """Return True if the prediction confidence exceeds the threshold."""
-        return result.confidence >= threshold
+    @classmethod
+    def is_confident(
+        cls, result: PredictionResult, threshold: Optional[float] = None
+    ) -> bool:
+        """Return True if the prediction confidence meets the threshold."""
+        cutoff = cls.DEFAULT_CONFIDENCE_THRESHOLD if threshold is None else threshold
+        return result.confidence >= cutoff
 
     @staticmethod
     def is_uncertain(
