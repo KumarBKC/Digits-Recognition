@@ -9,10 +9,13 @@ Includes:
 
 import random
 
+import cv2
 import numpy as np
 import torch
 from PIL import Image
 from torchvision import transforms
+
+from models.cnn_model import INPUT_HEIGHT, INPUT_WIDTH
 
 
 class AddGaussianNoise:
@@ -66,7 +69,6 @@ class RandomMorphology:
     def __call__(self, img):
         if random.random() > self.p:
             return img
-        import cv2
 
         arr = np.array(img)
         kernel = np.ones((self.kernel_size, self.kernel_size), np.uint8)
@@ -84,7 +86,7 @@ class RandomMorphology:
 train_transforms = transforms.Compose(
     [
         transforms.Grayscale(num_output_channels=1),
-        transforms.Resize((43, 17)),
+        transforms.Resize((INPUT_HEIGHT, INPUT_WIDTH)),
         # Geometric augmentations
         transforms.RandomRotation(degrees=12, fill=255),
         transforms.RandomAffine(
@@ -122,7 +124,7 @@ train_transforms = transforms.Compose(
 val_transforms = transforms.Compose(
     [
         transforms.Grayscale(num_output_channels=1),
-        transforms.Resize((43, 17)),
+        transforms.Resize((INPUT_HEIGHT, INPUT_WIDTH)),
         transforms.ToTensor(),
         transforms.Normalize(mean=[0.5], std=[0.5]),
     ]
@@ -136,7 +138,6 @@ if __name__ == "__main__":
     import sys
 
     import matplotlib.pyplot as plt
-    from PIL import Image
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--preview", action="store_true")
