@@ -7,7 +7,7 @@ from typing import List, Optional, Tuple
 import cv2
 import numpy as np
 
-from inference.predictor import DigitPredictor, PredictionResult
+from inference.predictor import PredictionResult
 
 # Type alias for bounding boxes: (x, y, w, h)
 BoundingBox = Tuple[int, int, int, int]
@@ -55,12 +55,7 @@ def _nms(boxes: List[BoundingBox], iou_threshold: float = 0.5) -> List[BoundingB
 class WebcamStream:
     """OpenCV webcam capture with digit-ROI detection and annotation."""
 
-    def __init__(
-        self,
-        camera_index: int = 0,
-        predictor: Optional[DigitPredictor] = None,
-    ):
-        self.predictor = predictor
+    def __init__(self, camera_index: int = 0):
         self.cap = cv2.VideoCapture(camera_index)
         self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
         self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
@@ -198,8 +193,14 @@ class WebcamStream:
 
     def release(self) -> None:
         """Release the camera resource."""
-        if self.cap.isOpened():
+        if hasattr(self, "cap") and self.cap is not None and self.cap.isOpened():
             self.cap.release()
+
+    def __enter__(self) -> WebcamStream:
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        self.release()
 
     def __del__(self):
         self.release()
