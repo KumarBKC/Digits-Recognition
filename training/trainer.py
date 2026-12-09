@@ -192,7 +192,6 @@ class Trainer:
         checkpoint_path = os.path.join(self.checkpoint_dir, "best_model.pth")
         last_checkpoint_path = os.path.join(self.checkpoint_dir, "last_model.pth")
 
-        # Resume from checkpoint if requested
         if resume_from is not None:
             ckpt = self.load_checkpoint(resume_from)
             start_epoch = ckpt.get("epoch", 0) + 1
@@ -201,10 +200,8 @@ class Trainer:
                 "Resuming training from epoch %d (best_val_acc=%.4f)",
                 start_epoch, best_val_acc,
             )
-            print(
-                f"  ↻ Resuming from epoch {start_epoch} "
-                f"(best_val_acc={best_val_acc:.4f})"
-            )
+
+        best_epoch = start_epoch - 1 if start_epoch > 1 else start_epoch
 
         for epoch in range(start_epoch, num_epochs + 1):
             epoch_start = time.perf_counter()
@@ -212,11 +209,9 @@ class Trainer:
             val_loss, val_acc = self.validate()
             epoch_elapsed = time.perf_counter() - epoch_start
 
-            # LR scheduling (per-epoch schedulers like ReduceLROnPlateau)
-            if not self.step_scheduler_per_batch:
+            if not self.step_scheduler_per_batch and self.scheduler is not None:
                 self.scheduler.step(val_loss)
 
-            # Log current learning rate
             current_lr = self.optimizer.param_groups[0]["lr"]
 
             history["train_loss"].append(train_loss)
@@ -237,43 +232,15 @@ class Trainer:
                 current_lr,
                 epoch_elapsed,
             )
-            print(
-                f"Epoch {epoch:3d} | "
-                f"train_loss={train_loss:.4f}  train_acc={train_acc:.4f} | "
-                f"val_loss={val_loss:.4f}  val_acc={val_acc:.4f} | "
-                f"lr={current_lr:.2e} | {epoch_elapsed:.1f}s"
-            )
 
-            # Always persist the latest epoch for resume / inspection
-            torch.save(
-                {
-                    "epoch": epoch,
-                    "model_state_dict": self.model.state_dict(),
-                    "optimizer_state_dict": self.optimizer.state_dict(),
-                    "scheduler_state_dict": self.scheduler.state_dict() if self.scheduler else None,
-                    "val_acc": val_acc,
-                    "val_loss": val_loss,
-                },
-                last_checkpoint_path,
-            )
+            self._save_checkpoint(last_checkpoint_path, epoch, val_acc, val_loss)
 
-            # Checkpoint on improvement
             if val_acc > best_val_acc:
                 best_val_acc = val_acc
+                best_epoch = epoch
                 epochs_without_improvement = 0
-                torch.save(
-                    {
-                        "epoch": epoch,
-                        "model_state_dict": self.model.state_dict(),
-                        "optimizer_state_dict": self.optimizer.state_dict(),
-                        "scheduler_state_dict": self.scheduler.state_dict() if self.scheduler else None,
-                        "val_acc": val_acc,
-                        "val_loss": val_loss,
-                    },
-                    checkpoint_path,
-                )
+                self._save_checkpoint(checkpoint_path, epoch, val_acc, val_loss)
                 logger.info("  ✓ Saved checkpoint (val_acc=%.4f)", best_val_acc)
-                print(f"  ✓ Checkpoint saved (val_acc={best_val_acc:.4f})")
             else:
                 epochs_without_improvement += 1
                 if epochs_without_improvement >= self.patience:
@@ -281,19 +248,10 @@ class Trainer:
                         "Early stopping triggered after %d epochs without improvement.",
                         self.patience,
                     )
-                    print(
-                        f"Early stopping after {self.patience} epochs "
-                        "without improvement."
-                    )
                     break
 
-        # Training summary
         total_training_time = time.perf_counter() - training_start_time
         total_epochs = len(history["train_loss"])
-        if total_epochs > 0:
-            best_epoch = int(max(range(total_epochs), key=lambda i: history["val_acc"][i])) + start_epoch
-        else:
-            best_epoch = start_epoch
         logger.info(
             "Training complete — %d epochs (started at %d), best val_acc=%.4f at epoch %d, "
             "total time=%.1fs",
@@ -301,7 +259,6 @@ class Trainer:
         )
         resumed_str = f" (resumed from epoch {start_epoch})" if start_epoch > 1 else ""
         avg_epoch_time = total_training_time / max(total_epochs, 1)
-        # Format total time as human-readable
         if total_training_time >= 3600:
             time_str = f"{total_training_time / 3600:.1f}h"
         elif total_training_time >= 60:
@@ -313,7 +270,8 @@ class Trainer:
         print(f"  Training Summary{resumed_str}")
         print(f"{'='*55}")
         print(f"  Total epochs trained:  {total_epochs}")
-        print(f"  Epoch range:           {start_epoch} → {start_epoch + total_epochs - 1}")
+        if total_epochs > 0:
+            print(f"  Epoch range:           {start_epoch} → {start_epoch + total_epochs - 1}")
         print(f"  Best epoch:            {best_epoch}")
         print(f"  Best val accuracy:     {best_val_acc:.4f}")
         if total_epochs > 0:
@@ -325,6 +283,23 @@ class Trainer:
         print(f"{'='*55}\n")
 
         return history
+
+    def _save_checkpoint(
+        self, path: str, epoch: int, val_acc: float, val_loss: float
+    ) -> None:
+        torch.save(
+            {
+                "epoch": epoch,
+                "model_state_dict": self.model.state_dict(),
+                "optimizer_state_dict": self.optimizer.state_dict(),
+                "scheduler_state_dict": (
+                    self.scheduler.state_dict() if self.scheduler else None
+                ),
+                "val_acc": val_acc,
+                "val_loss": val_loss,
+            },
+            path,
+        )
 
 
 
