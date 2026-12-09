@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import os
 
-from typing import Dict, List, Optional, Tuple
-
-import matplotlib.pyplot as plt
+from typing import Dict, List, Tuple
 
 import torch
 from PIL import Image
 from torch.utils.data import DataLoader, Dataset, WeightedRandomSampler
+from torchvision import transforms
 
+from models.cnn_model import NUM_CLASSES
 from training.augmentation import train_transforms, val_transforms
+
+SUPPORTED_EXTENSIONS = (".png", ".jpg", ".jpeg", ".bmp", ".tiff")
 
 
 class DigitDataset(Dataset):
@@ -35,7 +37,7 @@ class DigitDataset(Dataset):
             except ValueError:
                 continue
             for fname in os.listdir(class_dir):
-                if fname.lower().endswith((".png", ".jpg", ".jpeg", ".bmp")):
+                if fname.lower().endswith(SUPPORTED_EXTENSIONS):
                     self.samples.append((os.path.join(class_dir, fname), label))
 
     def __len__(self) -> int:
@@ -49,7 +51,6 @@ class DigitDataset(Dataset):
         if self.transform is not None:
             img = self.transform(img)
         else:
-            from torchvision import transforms
             img = transforms.ToTensor()(img)
             
         return img, label
@@ -85,15 +86,14 @@ def create_dataloaders(data_root: str, batch_size: int = 32, num_workers: int = 
 
     # --- Compute class weights (inverse frequency) ---
     dist = train_dataset.get_class_distribution()
-    num_classes = 10
-    class_counts = torch.zeros(num_classes)
+    class_counts = torch.zeros(NUM_CLASSES)
     for cls, count in dist.items():
         class_counts[cls] = count
 
     # Avoid division by zero for missing classes
     class_counts = class_counts.clamp(min=1)
     class_weights = 1.0 / class_counts
-    class_weights = class_weights / class_weights.sum() * num_classes  # normalise
+    class_weights = class_weights / class_weights.sum() * NUM_CLASSES  # normalise
 
     # --- Weighted sampler so each mini-batch is balanced ---
     sample_weights = [class_weights[label].item() for _, label in train_dataset.samples]
@@ -103,19 +103,20 @@ def create_dataloaders(data_root: str, batch_size: int = 32, num_workers: int = 
         replacement=True,
     )
 
+    use_pin_memory = torch.cuda.is_available()
     train_loader = DataLoader(
         train_dataset,
         batch_size=batch_size,
         sampler=sampler,
         num_workers=num_workers,
-        pin_memory=True,
+        pin_memory=use_pin_memory,
     )
     val_loader = DataLoader(
         val_dataset,
         batch_size=batch_size,
         shuffle=False,
         num_workers=num_workers,
-        pin_memory=True,
+        pin_memory=use_pin_memory,
     )
 
     return train_loader, val_loader, class_weights
