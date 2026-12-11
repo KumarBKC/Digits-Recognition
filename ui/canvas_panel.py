@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import tkinter as tk
 from tkinter import filedialog, messagebox
-from typing import Callable, Optional
+from typing import Callable, List, Optional, Tuple
 
 from PIL import Image, ImageDraw, ImageTk
+
+from inference.preprocessor import segment_digits
 
 class CanvasPanel(tk.Frame):
     """Tkinter panel with a drawing canvas for mouse/touch digit input."""
@@ -42,7 +44,7 @@ class CanvasPanel(tk.Frame):
         self._pil_image = Image.new("L", (self.CANVAS_SIZE, self.CANVAS_SIZE), 255)
         self._pil_draw = ImageDraw.Draw(self._pil_image)
         
-        self._undo_stack: list[Image.Image] = []
+        self._undo_stack: List[Tuple[Image.Image, int]] = []
         self._max_undo = 10
         self._canvas_photo: Optional[ImageTk.PhotoImage] = None
         self._stroke_count: int = 0
@@ -163,7 +165,9 @@ class CanvasPanel(tk.Frame):
         top = self.winfo_toplevel()
         top.bind("<Control-z>", self._on_ctrl_z_event)
         top.bind("<Control-s>", self._on_ctrl_s_event)
+        top.bind("<Return>", self._on_return_event)
         top.bind("<Delete>", self._on_delete_event)
+        top.bind("<BackSpace>", self._on_delete_event)
 
         # Status bar: stroke count
         status_bar = tk.Frame(self, bg="#0D0D10")
@@ -186,43 +190,54 @@ class CanvasPanel(tk.Frame):
         if self.winfo_ismapped():
             self.save_image()
 
+    def _on_return_event(self, event) -> None:
+        if self.winfo_ismapped():
+            self.predict_canvas()
+
     def _on_delete_event(self, event) -> None:
         if self.winfo_ismapped():
             self.clear()
 
     # Drawing event handlers
 
-    def _on_press(self, event: tk.Event) -> None:
-        # Save state before drawing begins for undo feature
-        self._undo_stack.append(self._pil_image.copy())
+    def _push_undo(self) -> None:
+        self._undo_stack.append((self._pil_image.copy(), self._stroke_count))
         if len(self._undo_stack) > self._max_undo:
             self._undo_stack.pop(0)
 
+    def _draw_segment(self, x: int, y: int, size: int, canvas_color: str, pil_color: int) -> None:
+        """Draw a smooth round stroke from (_prev_x, _prev_y) to (x, y)."""
+        r = size // 2
+        self._canvas.create_oval(x - r, y - r, x + r, y + r, fill=canvas_color, outline="")
+        self._pil_draw.ellipse([x - r, y - r, x + r, y + r], fill=pil_color)
+        if self._prev_x is not None and self._prev_y is not None:
+            self._canvas.create_line(
+                self._prev_x, self._prev_y, x, y,
+                fill=canvas_color, width=size, capstyle=tk.ROUND, smooth=True,
+            )
+            self._pil_draw.line(
+                [(self._prev_x, self._prev_y), (x, y)],
+                fill=pil_color, width=size,
+            )
+
+    def _on_press(self, event: tk.Event) -> None:
+        self._push_undo()
         self._prev_x = event.x
         self._prev_y = event.y
         self._stroke_count += 1
         self._stroke_label.config(text=f"Strokes: {self._stroke_count}")
 
     def _on_draw(self, event: tk.Event) -> None:
-        """Draw a thick oval stroke following the mouse."""
-        r = self._brush_size.get() // 2
-        x, y = event.x, event.y
-
-        # Draw on Tkinter canvas
-        self._canvas.create_oval(x - r, y - r, x + r, y + r, fill="black", outline="")
-
-        # Mirror on PIL backing image (for export)
-        self._pil_draw.ellipse([x - r, y - r, x + r, y + r], fill=0)
-
-        self._prev_x = x
-        self._prev_y = y
+        """Draw a smooth stroke following the mouse."""
+        self._draw_segment(event.x, event.y, self._brush_size.get(), "black", 0)
+        self._prev_x = event.x
+        self._prev_y = event.y
 
     def _on_erase(self, event: tk.Event) -> None:
         """Erase (draw white) on right-click drag."""
-        r = self._brush_size.get()
-        x, y = event.x, event.y
-        self._canvas.create_oval(x - r, y - r, x + r, y + r, fill="white", outline="")
-        self._pil_draw.ellipse([x - r, y - r, x + r, y + r], fill=255)
+        self._draw_segment(event.x, event.y, self._brush_size.get() * 2, "white", 255)
+        self._prev_x = event.x
+        self._prev_y = event.y
 
     def _on_release(self, _: tk.Event) -> None:
         self._prev_x = None
@@ -234,9 +249,7 @@ class CanvasPanel(tk.Frame):
 
     def clear(self) -> None:
         """Clear the canvas and reset the PIL backing image."""
-        self._undo_stack.append(self._pil_image.copy())
-        if len(self._undo_stack) > self._max_undo:
-            self._undo_stack.pop(0)
+        self._push_undo()
 
         self._canvas.delete("all")
         self._pil_image = Image.new("L", (self.CANVAS_SIZE, self.CANVAS_SIZE), 255)
@@ -260,10 +273,7 @@ class CanvasPanel(tk.Frame):
             return
 
         img = self.get_canvas_image()
-        
-        # Determine if there are multiple separated digits
-        from ui.upload_panel import UploadPanel
-        rois = UploadPanel._segment_digits(img)
+        rois = segment_digits(img)
 
         if len(rois) > 1 and self._on_sequence is not None:
             self._on_sequence(rois)
@@ -287,18 +297,19 @@ class CanvasPanel(tk.Frame):
     def undo_stroke(self) -> None:
         """Undo the last drawing stroke."""
         if not self._undo_stack:
-            # We don't want continuous alerts, just ignore
             return
 
-        # Restore previous PIL image
-        prev_img = self._undo_stack.pop()
+        prev_img, prev_strokes = self._undo_stack.pop()
         self._pil_image = prev_img
         self._pil_draw = ImageDraw.Draw(self._pil_image)
+        self._stroke_count = prev_strokes
+        self._stroke_label.config(text=f"Strokes: {self._stroke_count}")
 
-        # Clear canvas and draw the un-mutated PIL image
         self._canvas.delete("all")
         self._canvas_photo = ImageTk.PhotoImage(self._pil_image)
         self._canvas.create_image(0, 0, image=self._canvas_photo, anchor=tk.NW)
+        if self._show_grid.get():
+            self._draw_grid()
 
         if self._auto_recognize.get():
             self.predict_canvas()
