@@ -2,10 +2,7 @@
 
 import logging
 import os
-import time
-from contextlib import contextmanager
 from logging.handlers import RotatingFileHandler
-from typing import Generator, Optional
 
 # Rotating log configuration
 _MAX_LOG_BYTES = 5 * 1024 * 1024  # 5 MB per log file
@@ -42,11 +39,9 @@ def get_logger(name: str) -> logging.Logger:
             datefmt="%Y-%m-%d %H:%M:%S",
         )
 
-        console_level = _resolve_log_level()
-
         # Console handler
         stream_handler = logging.StreamHandler()
-        stream_handler.setLevel(console_level)
+        stream_handler.setLevel(_resolve_log_level())
         stream_handler.setFormatter(fmt)
         root_logger.addHandler(stream_handler)
 
@@ -65,44 +60,8 @@ def get_logger(name: str) -> logging.Logger:
             file_handler.setFormatter(fmt)
             root_logger.addHandler(file_handler)
         except OSError:
-            # If we cannot create the log file, continue without it
             pass
 
     if name.startswith(root_logger_name):
         return logging.getLogger(name)
     return logging.getLogger(f"{root_logger_name}.{name}")
-
-
-@contextmanager
-def log_timer(
-    description: str,
-    logger: Optional[logging.Logger] = None,
-    level: int = logging.INFO,
-) -> Generator[None, None, None]:
-    """Context manager that logs the elapsed wall-clock time of a block.
-
-    Usage::
-
-        with log_timer("Model inference", logger):
-            result = predictor.predict(image)
-
-    Args:
-        description: Human-readable label for the timed operation.
-        logger: Logger instance; if ``None``, uses the root project logger.
-        level: Logging level for the timing message.
-
-    Yields:
-        None — the block executes normally.
-    """
-    if logger is None:
-        logger = get_logger("timer")
-    start = time.perf_counter()
-    logger.log(level, "%s — started", description)
-    try:
-        yield
-    finally:
-        elapsed = time.perf_counter() - start
-        if elapsed >= 1.0:
-            logger.log(level, "%s — completed in %.2fs", description, elapsed)
-        else:
-            logger.log(level, "%s — completed in %.1fms", description, elapsed * 1000)
