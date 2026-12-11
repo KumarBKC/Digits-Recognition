@@ -5,11 +5,11 @@ from __future__ import annotations
 import os
 import tkinter as tk
 from tkinter import filedialog, messagebox
-from typing import Callable, List, Optional
+from typing import Callable, Optional
 
-import cv2
-import numpy as np
 from PIL import Image, ImageTk
+
+from inference.preprocessor import segment_digits
 
 
 class UploadPanel(tk.Frame):
@@ -113,7 +113,8 @@ class UploadPanel(tk.Frame):
             messagebox.showerror("Unsupported format", f"Format '{ext}' is not supported.")
             return
 
-        img = Image.open(path).convert("RGB")
+        with Image.open(path) as loaded:
+            img = loaded.convert("RGB")
         self._current_image = img
         self._show_preview(img)
         self._status_var.set(f"Loaded: {os.path.basename(path)}")
@@ -155,7 +156,7 @@ class UploadPanel(tk.Frame):
         if self._current_image is None:
             return
 
-        rois = self._segment_digits(self._current_image)
+        rois = segment_digits(self._current_image)
         if not rois:
             self._status_var.set("No digits detected in image.")
             return
@@ -164,53 +165,3 @@ class UploadPanel(tk.Frame):
 
         if self._on_sequence is not None:
             self._on_sequence(rois)
-
-    @staticmethod
-    def _segment_digits(img: Image.Image) -> List[Image.Image]:
-        """Segment a multi-digit strip into individual digit ROI images.
-
-        Returns list of PIL images, sorted left-to-right.
-        """
-        gray_np = np.array(img.convert("L"))
-        _, binary = cv2.threshold(gray_np, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
-
-        contours, _ = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-
-        boxes = []
-        for c in contours:
-            if cv2.contourArea(c) < 50:
-                continue
-            x, y, w, h = cv2.boundingRect(c)
-            boxes.append((x, y, w, h))
-
-        # Sort left-to-right
-        boxes.sort(key=lambda b: b[0])
-
-        # Merge horizontal overlapping/close boxes (handles multi-stroke digits like '4', '5')
-        merged_boxes = []
-        for b in boxes:
-            if not merged_boxes:
-                merged_boxes.append(list(b))
-            else:
-                lx, ly, lw, lh = merged_boxes[-1]
-                x, y, w, h = b
-                # If bounding boxes are close horizontally (within 12 pixels), merge them
-                if x <= lx + lw + 12:
-                    nx = min(x, lx)
-                    ny = min(y, ly)
-                    nw = max(x + w, lx + lw) - nx
-                    nh = max(y + h, ly + lh) - ny
-                    merged_boxes[-1] = [nx, ny, nw, nh]
-                else:
-                    merged_boxes.append(list(b))
-
-        rois: List[Image.Image] = []
-        for x, y, w, h in merged_boxes:
-            pad = 8
-            h_img, w_img = gray_np.shape
-            x0, y0 = max(0, x - pad), max(0, y - pad)
-            x1, y1 = min(w_img, x + w + pad), min(h_img, y + h + pad)
-            roi_np = gray_np[y0:y1, x0:x1]
-            rois.append(Image.fromarray(roi_np))
-
-        return rois
