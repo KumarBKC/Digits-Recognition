@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import threading
+import time
 import tkinter as tk
+from tkinter import messagebox
 from typing import Optional
 
 import cv2
 from PIL import Image, ImageTk
-from tkinter import messagebox
 
 from inference.predictor import DigitPredictor
 from inference.webcam_stream import WebcamStream
@@ -128,6 +128,10 @@ class WebcamPanel(tk.Frame):
         if self.winfo_ismapped():
             self._toggle()
 
+    def set_predictor(self, predictor: Optional[DigitPredictor]) -> None:
+        """Update the predictor used for live inference."""
+        self._predictor = predictor
+
     # Stream control
 
     def _toggle(self) -> None:
@@ -139,10 +143,7 @@ class WebcamPanel(tk.Frame):
     def _start(self) -> None:
         if self._running:
             return
-        self._stream = WebcamStream(
-            camera_index=self._camera_idx.get(),
-            predictor=self._predictor,
-        )
+        self._stream = WebcamStream(camera_index=self._camera_idx.get())
         if not self._stream.cap.isOpened():
             self._stream = None
             messagebox.showerror("Camera error", "Could not open camera.")
@@ -151,7 +152,7 @@ class WebcamPanel(tk.Frame):
         self._running = True
         self._toggle_btn.config(text="■ Stop", bg="#EF4444")
         self._frame_count = 0
-        self._t0 = __import__("time").perf_counter()
+        self._t0 = time.perf_counter()
         self._update_frame()
 
     def _stop(self) -> None:
@@ -171,8 +172,6 @@ class WebcamPanel(tk.Frame):
         if not self._running or self._stream is None:
             return
 
-        import time
-
         frame = self._stream.get_frame()
         self._frame_count += 1
 
@@ -186,24 +185,25 @@ class WebcamPanel(tk.Frame):
             self._frame_count % self._process_every.get() == 0
         ):
             boxes = self._stream.detect_digit_region(frame)
-            for x, y, w, h in boxes:
-                roi = frame[y : y + h, x : x + w]
-                result = self._predictor.predict(roi)
-                results.append(result)
+            if boxes:
+                rois = [frame[y : y + h, x : x + w] for x, y, w, h in boxes]
+                results = self._predictor.predict_batch(rois)
 
-            # Notify best result or sequence
-            if results:
                 box_res = sorted(zip(boxes, results), key=lambda br: br[0][0])
-                conf_res = [res for box, res in box_res if self._predictor.is_confident(res)]
-                
-                if len(conf_res) > 1 and getattr(self, "_on_sequence_result", None) is not None:
+                conf_res = [
+                    res for _, res in box_res if self._predictor.is_confident(res)
+                ]
+
+                if len(conf_res) > 1 and self._on_sequence_result is not None:
                     self._on_sequence_result(conf_res)
                 elif self._on_result is not None:
                     best = max(results, key=lambda r: r.confidence)
                     if self._predictor.is_confident(best):
                         self._on_result(best)
 
-        annotated = self._stream.annotate_frame(frame, boxes, results or [None] * len(boxes))
+        annotated = self._stream.annotate_frame(
+            frame, boxes, results or [None] * len(boxes)
+        )
 
         # Compute FPS
         elapsed = time.perf_counter() - self._t0
@@ -213,7 +213,8 @@ class WebcamPanel(tk.Frame):
         # Convert to Tkinter image
         rgb = cv2.cvtColor(annotated, cv2.COLOR_BGR2RGB)
         pil_img = Image.fromarray(rgb)
-        pil_img = pil_img.resize((640, 480), Image.LANCZOS)
+        if pil_img.size != (640, 480):
+            pil_img = pil_img.resize((640, 480), Image.LANCZOS)
         self._photo = ImageTk.PhotoImage(pil_img)
         self._video_label.config(image=self._photo)
 
