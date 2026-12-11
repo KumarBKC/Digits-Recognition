@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import tkinter as tk
-from typing import List, Optional
+from typing import List
 
 
 class ResultDisplay(tk.Frame):
@@ -168,22 +168,20 @@ class ResultDisplay(tk.Frame):
 
     # Public API
 
-    def update(self, result) -> None:  # result: PredictionResult
+    def update(self, result, uncertain: bool = False) -> None:  # result: PredictionResult
         """Update the display with a new prediction result."""
-        # Threshold check for noise filtering
         is_confident = result.confidence >= self.CONFIDENCE_THRESHOLD
 
         if is_confident:
             self._digit_var.set(str(result.digit))
-            self._sequence_var.set("")
+            self._sequence_var.set("UNCERTAIN PREDICTION" if uncertain else "")
+            self._time_var.set(f"Processing: {result.processing_time_ms:.1f} ms")
         else:
             self._digit_var.set("?")
             self._sequence_var.set("INVALID DIGIT (NOISE)")
             self._time_var.set(f"Low confidence ({result.confidence * 100:.1f}%)")
 
         self._conf_var.set(f"Confidence: {result.confidence * 100:.1f}%")
-        if is_confident:
-            self._time_var.set(f"Processing: {result.processing_time_ms:.1f} ms")
 
         # Confidence bar colour
         conf = result.confidence
