@@ -8,7 +8,7 @@ import sys
 import threading
 import tkinter as tk
 from tkinter import messagebox
-from typing import List, Optional, Tuple
+from typing import List, Optional
 
 # Ensure package root is on the path when running directly
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
@@ -18,6 +18,10 @@ from ui.canvas_panel import CanvasPanel
 from ui.result_display import ResultDisplay
 from ui.upload_panel import UploadPanel
 from ui.webcam_panel import WebcamPanel
+
+MODE_WEBCAM = "WEBCAM"
+MODE_UPLOAD = "UPLOAD"
+MODE_DRAW = "DRAW"
 
 
 
@@ -134,9 +138,9 @@ class MainApp(tk.Tk):
             on_clear=self._result_display.clear,
         )
 
-        # Show last-used mode
+        # Show initial mode
         self._active_panel: Optional[tk.Frame] = None
-        self._switch_mode(self._current_mode, save=False)
+        self._switch_mode(self._current_mode)
 
     def _build_status_bar(self) -> None:
         """Build the bottom status bar."""
@@ -157,7 +161,7 @@ class MainApp(tk.Tk):
 
     # Mode switching
 
-    def _switch_mode(self, mode: str, save: bool = True) -> None:
+    def _switch_mode(self, mode: str) -> None:
         """Show the panel for *mode* and hide all others."""
         # Stop webcam if leaving webcam mode
         if self._current_mode == MODE_WEBCAM and mode != MODE_WEBCAM:
@@ -212,26 +216,27 @@ class MainApp(tk.Tk):
             if self._model_path and os.path.exists(self._model_path):
                 predictor = DigitPredictor(self._model_path)
                 self._predictor = predictor
-                # Inject into webcam panel
-                self._webcam_panel._predictor = predictor
+                self._webcam_panel.set_predictor(predictor)
                 model_name = os.path.basename(self._model_path)
-                self.after(0, lambda: self._status_model_var.set(f"Model: {model_name}"))
-                import torch
-                device_str = "CUDA" if torch.cuda.is_available() else "CPU"
-                self.after(0, lambda: self._status_device_var.set(f"Device: {device_str}"))
+                device_str = predictor.device.type.upper()
+                self.after(0, lambda n=model_name: self._status_model_var.set(f"Model: {n}"))
+                self.after(0, lambda d=device_str: self._status_device_var.set(f"Device: {d}"))
             else:
                 self.after(
                     0,
                     lambda: self._status_model_var.set("Model: not found — train first"),
                 )
         except Exception as exc:
-            self.after(
-                0,
-                lambda: self._status_model_var.set(f"Model error: {exc}"),
-            )
+            err_msg = f"Model error: {exc}"
+            self.after(0, lambda m=err_msg: self._status_model_var.set(m))
         finally:
             if self._loading_label is not None:
-                self.after(0, self._loading_label.destroy)
+                self.after(0, self._destroy_loading_label)
+
+    def _destroy_loading_label(self) -> None:
+        if self._loading_label is not None and self._loading_label.winfo_exists():
+            self._loading_label.destroy()
+        self._loading_label = None
 
     # Prediction callbacks
 
@@ -265,7 +270,12 @@ class MainApp(tk.Tk):
 
     def _on_prediction(self, result: PredictionResult) -> None:
         """Update the result display from any thread."""
-        self.after(0, lambda: self._result_display.update(result))
+        uncertain = (
+            self._predictor.is_uncertain(result)
+            if self._predictor is not None
+            else False
+        )
+        self.after(0, lambda r=result, u=uncertain: self._result_display.update(r, uncertain=u))
 
     # File menu helpers
 
