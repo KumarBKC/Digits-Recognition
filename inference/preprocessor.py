@@ -14,45 +14,23 @@ from models.cnn_model import INPUT_HEIGHT, INPUT_WIDTH
 
 
 class ImagePreprocessor:
-    """Deterministic preprocessing pipeline that prepares any image for the model.
-
-    Every image entering the model must pass through an identical pipeline so
-    that training distribution matches inference distribution.
-    """
+    """Deterministic preprocessing pipeline preparing images for DigitCNN."""
 
     def __init__(self, device: str = "cpu"):
         self.device = torch.device(device)
 
-    # Public API
-
     def preprocess_for_inference(self, image) -> torch.Tensor:
-        """Convert any supported input to a model-ready tensor.
-
-        Args:
-            image: One of:
-                * ``numpy.ndarray`` — OpenCV BGR or grayscale image
-                * ``PIL.Image.Image`` — any mode
-                * ``str`` or ``os.PathLike`` — file path
-
-        Returns:
-            Float32 tensor of shape ``[1, 1, 43, 17]`` on ``self.device``.
-        """
+        """Convert ndarray, PIL Image, or file path to a ``[1, 1, 43, 17]`` tensor."""
         gray = self._to_gray(image)
         gray = self._normalize_background(gray)
         gray = self._crop_to_digit(gray)
 
-        # cv2.resize expects (width, height)
         resized = cv2.resize(
             gray, (INPUT_WIDTH, INPUT_HEIGHT), interpolation=cv2.INTER_AREA
         )
-
-        # Normalise pixel values to [-1, 1] matching training transforms
         arr = (resized.astype(np.float32) / 255.0 - 0.5) / 0.5
-
-        tensor = torch.from_numpy(arr).unsqueeze(0).unsqueeze(0)  # [1, 1, H, W]
+        tensor = torch.from_numpy(arr).unsqueeze(0).unsqueeze(0)
         return tensor.to(self.device)
-
-    # Internal helpers
 
     @staticmethod
     def _to_gray(image) -> np.ndarray:
