@@ -1,4 +1,4 @@
-"""Single-image prediction pipeline."""
+"""Single and batch image prediction pipeline."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import math
 import os
 import time
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 import torch
 
@@ -24,35 +24,14 @@ class PredictionResult:
     processing_time_ms: float
 
     def top_k(self, k: int = 3) -> List[Tuple[int, float]]:
-        """Return the *k* highest-confidence (digit, probability) pairs.
-
-        Args:
-            k: Number of top predictions to return (default 3).
-
-        Returns:
-            Sorted list of ``(digit, probability)`` tuples, highest first.
-        """
-        indexed = list(enumerate(self.all_probs))
-        indexed.sort(key=lambda x: x[1], reverse=True)
-        return [(digit, prob) for digit, prob in indexed[:k]]
+        """Return the top-k ``(digit, probability)`` pairs, highest first."""
+        indexed = sorted(enumerate(self.all_probs), key=lambda x: x[1], reverse=True)
+        return indexed[:k]
 
     @property
     def entropy(self) -> float:
-        """Shannon entropy of the probability distribution (in nats).
-
-        Lower entropy indicates more confident predictions.
-        Max entropy for 10 classes is ln(10) ≈ 2.303.
-        """
-        return -sum(
-            p * math.log(p + 1e-12) for p in self.all_probs
-        )
-
-    def __repr__(self) -> str:
-        return (
-            f"PredictionResult(digit={self.digit}, "
-            f"confidence={self.confidence:.4f}, "
-            f"time={self.processing_time_ms:.1f}ms)"
-        )
+        """Shannon entropy of the probability distribution (in nats)."""
+        return -sum(p * math.log(p + 1e-12) for p in self.all_probs)
 
 
 class DigitPredictor:
@@ -78,84 +57,38 @@ class DigitPredictor:
         self.model.to(self.device)
         self.model.eval()
 
-        self._checkpoint_epoch = checkpoint.get("epoch", None)
-        self._checkpoint_acc = checkpoint.get("val_acc", None)
-        self._checkpoint_loss = checkpoint.get("val_loss", None)
-
         self.preprocessor = ImagePreprocessor(device=str(self.device))
 
-    @property
-    def checkpoint_info(self) -> Dict[str, Optional[float]]:
-        """Return metadata about the loaded checkpoint.
-
-        Returns:
-            Dict with ``epoch``, ``val_acc``, ``val_loss``, and ``model_path``.
-        """
-        return {
-            "model_path": self.model_path,
-            "epoch": self._checkpoint_epoch,
-            "val_acc": self._checkpoint_acc,
-            "val_loss": self._checkpoint_loss,
-        }
-
-    def preprocess(self, image) -> torch.Tensor:
-        """Preprocess any supported input to a model-ready tensor."""
-        return self.preprocessor.preprocess_for_inference(image)
-
     def predict(self, image) -> PredictionResult:
-        """Run inference on a single image.
-
-        Args:
-            image: ``np.ndarray`` (BGR), ``PIL.Image``, or file path.
-
-        Returns:
-            :class:`PredictionResult` with digit, confidence and probabilities.
-        """
+        """Run inference on a single image."""
         t0 = time.perf_counter()
-
-        tensor = self.preprocess(image)  # [1, 1, 43, 17]
+        tensor = self.preprocessor.preprocess_for_inference(image)
 
         with torch.no_grad():
-            probs = self.model.predict_proba(tensor)  # [1, 10]
+            probs = self.model.predict_proba(tensor)
 
         probs_list = probs.squeeze(0).cpu().tolist()
         digit = int(torch.argmax(probs).item())
-        confidence = float(probs_list[digit])
-        elapsed_ms = (time.perf_counter() - t0) * 1000.0
-
-        result = PredictionResult(
+        return PredictionResult(
             digit=digit,
-            confidence=confidence,
+            confidence=float(probs_list[digit]),
             all_probs=probs_list,
-            processing_time_ms=elapsed_ms,
+            processing_time_ms=(time.perf_counter() - t0) * 1000.0,
         )
-        return result
 
     def predict_batch(self, images: list) -> List[PredictionResult]:
-        """Run inference on a list of images efficiently.
-
-        Images are stacked into a single batch tensor for GPU efficiency.
-
-        Args:
-            images: List of inputs accepted by :meth:`preprocess`.
-
-        Returns:
-            List of :class:`PredictionResult`, one per image.
-        """
+        """Run batched inference on a list of images."""
         if not images:
             return []
 
         t0 = time.perf_counter()
-
-        tensors = [self.preprocess(img) for img in images]  # list of [1,1,43,17]
-        batch = torch.cat(tensors, dim=0)  # [N, 1, 43, 17]
+        tensors = [self.preprocessor.preprocess_for_inference(img) for img in images]
+        batch = torch.cat(tensors, dim=0)
 
         with torch.no_grad():
-            probs = self.model.predict_proba(batch)  # [N, 10]
+            probs = self.model.predict_proba(batch)
 
-        elapsed_ms = (time.perf_counter() - t0) * 1000.0
-        per_image_ms = elapsed_ms / len(images)
-
+        per_image_ms = ((time.perf_counter() - t0) * 1000.0) / len(images)
         results: List[PredictionResult] = []
         for i in range(len(images)):
             probs_list = probs[i].cpu().tolist()
@@ -184,21 +117,7 @@ class DigitPredictor:
         margin_threshold: float = 0.2,
         entropy_threshold: float = 1.0,
     ) -> bool:
-        """Return True if the prediction is ambiguous.
-
-        A prediction is considered uncertain when the confidence margin
-        between the top two classes is below ``margin_threshold`` **or**
-        the entropy exceeds ``entropy_threshold``.
-
-        This is useful for flagging predictions that may need human review.
-
-        Args:
-            result: The prediction result to evaluate.
-            margin_threshold: Minimum gap between top-1 and top-2
-                probabilities (default 0.2).
-            entropy_threshold: Maximum acceptable Shannon entropy
-                (default 1.0 nats).
-        """
+        """Return True when top-2 margin is small or Shannon entropy is high."""
         top2 = result.top_k(2)
         margin = top2[0][1] - top2[1][1] if len(top2) >= 2 else top2[0][1]
         return margin < margin_threshold or result.entropy > entropy_threshold
