@@ -1,10 +1,4 @@
-"""CNN architecture for handwritten digit recognition.
-
-Optimized with:
-  - Squeeze-and-Excitation (SE) channel attention
-  - Residual connections for better gradient flow
-  - Global Average Pooling replacing heavy FC layers (~90% fewer params)
-"""
+"""CNN architecture for handwritten digit recognition."""
 
 from __future__ import annotations
 
@@ -16,7 +10,9 @@ NUM_CLASSES = 10
 INPUT_HEIGHT = 43
 INPUT_WIDTH = 17
 
+
 class SEBlock(nn.Module):
+    """Squeeze-and-Excitation channel attention."""
 
     def __init__(self, channels: int, reduction: int = 4):
         super().__init__()
@@ -36,6 +32,8 @@ class SEBlock(nn.Module):
 
 
 class ResidualBlock(nn.Module):
+    """Two-layer residual conv block."""
+
     def __init__(self, channels: int):
         super().__init__()
         self.conv1 = nn.Conv2d(channels, channels, 3, padding=1, bias=False)
@@ -52,12 +50,11 @@ class ResidualBlock(nn.Module):
 
 
 class DigitCNN(nn.Module):
+    """Lightweight CNN with SE attention, residual blocks, and global average pooling."""
 
     def __init__(self, dropout_rate: float = 0.4):
         super().__init__()
-        self.dropout_rate = dropout_rate
 
-        # Block 1: [B, 1, 43, 17] → [B, 32, 21, 8]
         self.block1 = nn.Sequential(
             nn.Conv2d(1, 32, kernel_size=3, padding=1, bias=False),
             nn.BatchNorm2d(32),
@@ -67,7 +64,6 @@ class DigitCNN(nn.Module):
         )
         self.res1 = ResidualBlock(32)
 
-        # Block 2: [B, 32, 21, 8] → [B, 64, 10, 4]
         self.block2 = nn.Sequential(
             nn.Conv2d(32, 64, kernel_size=3, padding=1, bias=False),
             nn.BatchNorm2d(64),
@@ -77,7 +73,6 @@ class DigitCNN(nn.Module):
         )
         self.res2 = ResidualBlock(64)
 
-        # Block 3: [B, 64, 10, 4] → [B, 128, 5, 2]
         self.block3 = nn.Sequential(
             nn.Conv2d(64, 128, kernel_size=3, padding=1, bias=False),
             nn.BatchNorm2d(128),
@@ -86,21 +81,13 @@ class DigitCNN(nn.Module):
             nn.MaxPool2d(2, 2),
         )
 
-        # Global Average Pooling replaces heavy FC layers
-        # 128 × 5 × 2  →  128 × 1 × 1   (reduces params by ~90%)
         self.gap = nn.AdaptiveAvgPool2d(1)
         self.dropout = nn.Dropout(p=dropout_rate)
         self.classifier = nn.Linear(128, NUM_CLASSES)
 
-        # Apply weight initialization
         self._init_weights()
 
-    # ------------------------------------------------------------------
-    # Weight initialization
-    # ------------------------------------------------------------------
-
     def _init_weights(self) -> None:
-        """Apply Kaiming init to Conv layers, Xavier to Linear, constants to BN."""
         for m in self.modules():
             if isinstance(m, nn.Conv2d):
                 nn.init.kaiming_normal_(m.weight, mode="fan_out", nonlinearity="relu")
@@ -115,41 +102,18 @@ class DigitCNN(nn.Module):
                     nn.init.zeros_(m.bias)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Forward pass returning raw logits."""
-        x = self.block1(x)
-        x = self.res1(x)
-        x = self.block2(x)
-        x = self.res2(x)
+        x = self.res1(self.block1(x))
+        x = self.res2(self.block2(x))
         x = self.block3(x)
-
-        x = self.gap(x)                      # → [B, 128, 1, 1]
-        x = torch.flatten(x, start_dim=1)    # → [B, 128]
-        x = self.dropout(x)
-        x = self.classifier(x)               # raw logits
-
-        return x
+        x = torch.flatten(self.gap(x), start_dim=1)
+        return self.classifier(self.dropout(x))
 
     def predict_proba(self, x: torch.Tensor) -> torch.Tensor:
         """Return softmax probabilities for each class."""
-        logits = self.forward(x)
-        return torch.softmax(logits, dim=1)
+        return torch.softmax(self.forward(x), dim=1)
 
     def count_parameters(self, only_trainable: bool = True) -> int:
-        """Return the number of model parameters.
-
-        Args:
-            only_trainable: If True, count only parameters with
-                ``requires_grad=True``.  Set to False to include frozen
-                parameters as well.
-        """
+        """Return the number of model parameters."""
         if only_trainable:
             return sum(p.numel() for p in self.parameters() if p.requires_grad)
         return sum(p.numel() for p in self.parameters())
-
-    @property
-    def device(self) -> torch.device:
-        """Get the device the model parameters are currently on."""
-        try:
-            return next(self.parameters()).device
-        except StopIteration:
-            return torch.device("cpu")
