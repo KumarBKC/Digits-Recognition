@@ -123,7 +123,7 @@ def main() -> None:
     )
 
     # Load validation split only (no need to scan training files)
-    val_dataset = DigitDataset(val_dir, split="val", transform=val_transforms)
+    val_dataset = DigitDataset(val_dir, transform=val_transforms)
     if len(val_dataset) == 0:
         raise ValueError(f"No validation samples found in '{val_dir}'.")
     val_loader = DataLoader(
