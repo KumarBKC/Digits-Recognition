@@ -9,12 +9,10 @@ import numpy as np
 
 from inference.predictor import PredictionResult
 
-# Type alias for bounding boxes: (x, y, w, h)
 BoundingBox = Tuple[int, int, int, int]
 
 
 def _iou(box_a: BoundingBox, box_b: BoundingBox) -> float:
-    """Compute intersection-over-union of two (x, y, w, h) boxes."""
     ax, ay, aw, ah = box_a
     bx, by, bw, bh = box_b
 
@@ -32,11 +30,9 @@ def _iou(box_a: BoundingBox, box_b: BoundingBox) -> float:
 
 
 def _nms(boxes: List[BoundingBox], iou_threshold: float = 0.5) -> List[BoundingBox]:
-    """Non-maximum suppression — keep the larger box when IoU > threshold."""
     if not boxes:
         return boxes
 
-    # Sort by area descending (keep larger box)
     boxes = sorted(boxes, key=lambda b: b[2] * b[3], reverse=True)
     kept: List[BoundingBox] = []
     suppressed = [False] * len(boxes)
@@ -60,31 +56,15 @@ class WebcamStream:
         self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
         self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
 
-    # Frame capture
-
     def get_frame(self) -> np.ndarray:
-        """Return the latest BGR frame; black placeholder on failure."""
+        """Return the latest BGR frame, or a black placeholder on failure."""
         ret, frame = self.cap.read()
         if not ret or frame is None:
             return np.zeros((480, 640, 3), dtype=np.uint8)
         return frame
 
-    # ROI detection
-
     def detect_digit_region(self, frame: np.ndarray) -> List[BoundingBox]:
-        """Detect digit bounding boxes in a BGR frame.
-
-        Steps:
-          1. Grayscale conversion
-          2. Gaussian blur
-          3. Adaptive threshold
-          4. Morphological closing (fill stroke gaps)
-          5. Contour finding and filtering
-          6. Non-maximum suppression
-
-        Returns:
-            List of ``(x, y, w, h)`` bounding rectangles.
-        """
+        """Detect digit bounding boxes ``(x, y, w, h)`` in a BGR frame."""
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         blurred = cv2.GaussianBlur(gray, (5, 5), 0)
         thresh = cv2.adaptiveThreshold(
@@ -107,17 +87,13 @@ class WebcamStream:
         boxes: List[BoundingBox] = []
 
         for c in contours:
-            area = cv2.contourArea(c)
-            if area < 300:
+            if cv2.contourArea(c) < 300:
                 continue
 
             x, y, w, h = cv2.boundingRect(c)
-
-            # Aspect ratio filter: digits are generally taller than wide
             if h == 0 or not (0.1 < w / h < 1.5):
                 continue
 
-            # Skip boxes touching frame edges
             if (
                 x < edge_pad
                 or y < edge_pad
@@ -130,56 +106,42 @@ class WebcamStream:
 
         return _nms(boxes, iou_threshold=0.5)
 
-    # Frame annotation
-
     def annotate_frame(
         self,
         frame: np.ndarray,
         boxes: List[BoundingBox],
         results: List[Optional[PredictionResult]],
     ) -> np.ndarray:
-        """Draw bounding boxes and prediction labels on a copy of the frame.
-
-        Args:
-            frame: Original BGR frame.
-            boxes: List of ``(x, y, w, h)`` regions.
-            results: Prediction result for each box (``None`` = skip label).
-
-        Returns:
-            Annotated BGR frame.
-        """
+        """Draw bounding boxes and prediction labels on a copy of the frame."""
         annotated = frame.copy()
 
         for box, result in zip(boxes, results):
             x, y, w, h = box
 
-            # Colour coding by confidence
             if result is None:
                 color = (128, 128, 128)
                 label = "?"
             else:
                 conf = result.confidence
                 if conf > 0.80:
-                    color = (0, 200, 0)   # green
+                    color = (0, 200, 0)
                 elif conf >= 0.65:
-                    color = (0, 165, 255)  # orange
+                    color = (0, 165, 255)
                 else:
-                    color = (0, 0, 255)   # red
+                    color = (0, 0, 255)
                 label = f"{result.digit} - {conf * 100:.1f}%"
 
             cv2.rectangle(annotated, (x, y), (x + w, y + h), color, 2)
 
-            # Label above box
             font = cv2.FONT_HERSHEY_SIMPLEX
             font_scale = 0.6
             thickness = 2
             text_size, _ = cv2.getTextSize(label, font, font_scale, thickness)
-            text_x = x
             text_y = max(y - 8, text_size[1] + 4)
             cv2.putText(
                 annotated,
                 label,
-                (text_x, text_y),
+                (x, text_y),
                 font,
                 font_scale,
                 color,
@@ -189,18 +151,10 @@ class WebcamStream:
 
         return annotated
 
-    # Cleanup
-
     def release(self) -> None:
         """Release the camera resource."""
         if hasattr(self, "cap") and self.cap is not None and self.cap.isOpened():
             self.cap.release()
-
-    def __enter__(self) -> WebcamStream:
-        return self
-
-    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
-        self.release()
 
     def __del__(self):
         self.release()
