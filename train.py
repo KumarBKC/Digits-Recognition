@@ -75,7 +75,6 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
 
-    # 1. Seed everything for reproducibility
     random.seed(args.seed)
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
@@ -85,14 +84,12 @@ def main() -> None:
     torch.backends.cudnn.benchmark = False
     logger.info("Random seed set to %d", args.seed)
 
-    # 2. Device selection
     if args.device == "auto":
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     else:
         device = torch.device(args.device)
     logger.info("Using device: %s", device)
 
-    # 3. Create dataloaders + class weights
     logger.info("Loading dataset from '%s' ...", args.data_root)
     train_loader, val_loader, class_weights = create_dataloaders(
         data_root=args.data_root,
@@ -100,9 +97,9 @@ def main() -> None:
         num_workers=2,
     )
     print_dataset_summary(
-        cast(DigitDataset, train_loader.dataset), 
-        cast(DigitDataset, val_loader.dataset), 
-        class_weights
+        cast(DigitDataset, train_loader.dataset),
+        cast(DigitDataset, val_loader.dataset),
+        class_weights,
     )
     logger.info(
         "Dataset: %d train batches, %d val batches",
@@ -110,32 +107,25 @@ def main() -> None:
         len(val_loader),
     )
 
-    # 4. Instantiate model
     model = DigitCNN(dropout_rate=0.4).to(device)
-    print(f"Parameters: {model.count_parameters():,}")
+    logger.info("Model parameters: %s", f"{model.count_parameters():,}")
 
-    # 5. Loss: weighted CrossEntropy with label smoothing
     criterion = nn.CrossEntropyLoss(
         weight=class_weights.to(device),
         label_smoothing=args.label_smoothing,
     )
-
-    # 6. Optimizer: AdamW
     optimizer = optim.AdamW(
         model.parameters(), lr=args.lr, weight_decay=args.weight_decay
     )
-
-    # 7. Scheduler: OneCycleLR (step per batch for smooth cosine annealing)
     scheduler = optim.lr_scheduler.OneCycleLR(
         optimizer,
-        max_lr=args.lr * 3,   # peak LR = 3× base
+        max_lr=args.lr * 3,
         epochs=args.epochs,
         steps_per_epoch=len(train_loader),
-        pct_start=0.3,        # 30% warmup
+        pct_start=0.3,
         anneal_strategy="cos",
     )
 
-    # 8. Train
     trainer = Trainer(
         model=model,
         train_loader=train_loader,
@@ -151,7 +141,6 @@ def main() -> None:
     )
     history = trainer.fit(args.epochs, resume_from=args.resume)
 
-    # 9. Plot training curves + confusion matrix
     visualizer.plot_history(history)
     visualizer.plot_confusion_matrix(model, val_loader, device)
     logger.info("Training complete.")
